@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cyan Mobile — NIIMBOT B1 Pro Printer</title>
+  <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
+  <style>
+    body { font-family: Arial, sans-serif; background: #0f172a; color: #f8fafc; text-align: center; padding: 18px; margin: 0; }
+    .box { max-width: 420px; margin: 0 auto; background: #1e293b; border: 1px solid #334155; border-radius: 14px; padding: 16px; }
+    canvas { width: 100%; max-width: 340px; background: #fff; border-radius: 8px; margin: 12px 0; border: 2px solid #38bdf8; }
+    button { width: 100%; padding: 14px; border: none; border-radius: 10px; font-size: 16px; font-weight: 800; cursor: pointer; margin-bottom: 8px; }
+    .btn-print { background: #16a34a; color: #fff; }
+    .btn-close { background: #475569; color: #fff; font-size: 13px; padding: 10px; }
+    #status { font-size: 13px; font-weight: 700; color: #38bdf8; min-height: 20px; margin-top: 6px; }
+  </style>
+</head>
+<body>
+<div class="box">
+  <h2 style="margin:0 0 6px; color:#38bdf8;">🏷️ NIIMBOT B1 Pro (50×30mm)</h2>
+  <canvas id="preview" width="590" height="354"></canvas>
+  <button id="printBtn" class="btn-print" onclick="connectAndPrint()">🖨️ Connect &amp; Print Now</button>
+  <button class="btn-close" onclick="window.close()">✕ Close Tab</button>
+  <div id="status">Ready to connect via Bluetooth</div>
+</div>
+
+<script>
+  const p = new URLSearchParams(location.search);
+  const title = p.get('title') || '';
+  const sub = p.get('sub') || '';
+  const code = p.get('code') || '';
+  const canvas = document.getElementById('preview');
+
+  function drawLabel() {
+    const W = 590, H = 354; // 50x30mm @ 300 DPI (B1 Pro)
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#000000'; ctx.textAlign = 'center';
+
+    let size = 40;
+    ctx.font = `bold ${size}px Arial, "PingFang SC", sans-serif`;
+    while (ctx.measureText(title).width > W - 36 && size > 22) {
+      size -= 2; ctx.font = `bold ${size}px Arial, "PingFang SC", sans-serif`;
+    }
+    ctx.fillText(title || 'No Model', W / 2, sub ? 64 : 80);
+
+    if (sub) {
+      ctx.font = 'bold 30px Arial, sans-serif';
+      ctx.fillText(sub, W / 2, 110);
+    }
+
+    if (code && typeof JsBarcode !== 'undefined') {
+      const bc = document.createElement('canvas');
+      JsBarcode(bc, code, {
+        format: 'CODE128', width: code.length > 16 ? 2.2 : 2.8,
+        height: sub ? 120 : 140, displayValue: true, font: 'Arial',
+        fontSize: 26, textMargin: 8, margin: 0, background: '#fff', lineColor: '#000'
+      });
+      const drawW = Math.min(W - 36, bc.width);
+      ctx.drawImage(bc, (W - drawW) / 2, sub ? 136 : 122, drawW, bc.height);
+    }
+  }
+  drawLabel();
+
+  let bleChar = null;
+  function pkt(cmd, data) {
+    const d = data || [], out = new Uint8Array(d.length + 7);
+    out[0] = 0x55; out[1] = 0x55; out[2] = cmd; out[3] = d.length;
+    let chk = cmd ^ d.length;
+    for (let i = 0; i < d.length; i++) { out[4 + i] = d[i]; chk ^= d[i]; }
+    out[4 + d.length] = chk; out[5 + d.length] = 0xAA; out[6 + d.length] = 0xAA;
+    return out;
+  }
+  async function send(cmd, data) {
+    const buf = pkt(cmd, data);
+    if (bleChar.writeValueWithoutResponse) await bleChar.writeValueWithoutResponse(buf);
+    else await bleChar.writeValue(buf);
+    await new Promise(r => setTimeout(r, 10));
+  }
+
+  async function connectAndPrint() {
+    const st = document.getElementById('status');
+    if (!code) { st.textContent = '❌ No IMEI / S/N in URL.'; return; }
+    try {
+      if (!bleChar) {
+        st.textContent = '⏳ Select your NIIMBOT B1 Pro...';
+        const dev = await navigator.bluetooth.requestDevice({
+          filters: [{ namePrefix: 'B1' }, { namePrefix: 'NIIMBOT' }],
+          optionalServices: ['e7810a71-73ae-499d-8c15-faa9aef0c3f2']
+        });
+        const srv = await dev.gatt.connect();
+        const svc = await srv.getPrimaryService('e7810a71-73ae-499d-8c15-faa9aef0c3f2');
+        bleChar = await svc.getCharacteristic('bef8d6c9-9c21-4c9e-b632-bd58c1009f9f');
+      }
+      st.textContent = '🖨️ Printing 50×30mm label...';
+      const W = canvas.width, H = canvas.height;
+      const imgData = canvas.getContext('2d').getImageData(0, 0, W, H).data;
+      const bytesPerRow = Math.ceil(W / 8);
+
+      await send(0x21, [0x03]); // Density
+      await send(0x23, [0x01]); // Gap label
+      await send(0x01, [0x01]); // Start print
+      await send(0x03, [0x01]); // Start page
+      await send(0x13, [(H >> 8) & 0xFF, H & 0xFF, (W >> 8) & 0xFF, W & 0xFF]);
+
+      for (let y = 0; y < H; y++) {
+        const row = new Uint8Array(bytesPerRow);
+        let black = 0;
+        for (let x = 0; x < W; x++) {
+          const i = (y * W + x) * 4;
+          if (0.299 * imgData[i] + 0.587 * imgData[i + 1] + 0.114 * imgData[i + 2] < 140) {
+            row[x >> 3] |= (0x80 >> (x & 7)); black++;
+          }
+        }
+        if (black === 0) await send(0x84, [(y >> 8) & 0xFF, y & 0xFF, 0x01]);
+        else {
+          const h = [(y >> 8) & 0xFF, y & 0xFF, 0, 0, 0, 1];
+          const pData = new Uint8Array(h.length + row.length);
+          pData.set(h, 0); pData.set(row, h.length);
+          await send(0x85, pData);
+        }
+      }
+      await send(0xE3, [0x01]); // End page
+      await send(0xF3, [0x01]); // End print
+      st.textContent = '✅ Printed!';
+    } catch (e) {
+      st.textContent = '❌ ' + e.message;
+    }
+  }
+</script>
+</body>
+</html>
