@@ -62,6 +62,14 @@
   drawLabel();
 
   let bleChar = null;
+  const KNOWN_SERVICES = [
+    'e7810a71-73ae-499d-8c15-faa9aef0c3f2',
+    '0000ffe0-0000-1000-8000-00805f9b34fb',
+    '0000fff0-0000-1000-8000-00805f9b34fb',
+    '0000fee7-0000-1000-8000-00805f9b34fb',
+    '49535343-fe7d-4ae5-8fa9-9fafd205e455'
+  ];
+
   function pkt(cmd, data) {
     const d = data || [], out = new Uint8Array(d.length + 7);
     out[0] = 0x55; out[1] = 0x55; out[2] = cmd; out[3] = d.length;
@@ -70,11 +78,12 @@
     out[4 + d.length] = chk; out[5 + d.length] = 0xAA; out[6 + d.length] = 0xAA;
     return out;
   }
+
   async function send(cmd, data) {
     const buf = pkt(cmd, data);
-    if (bleChar.writeValueWithoutResponse) await bleChar.writeValueWithoutResponse(buf);
+    if (bleChar.properties.writeWithoutResponse) await bleChar.writeValueWithoutResponse(buf);
     else await bleChar.writeValue(buf);
-    await new Promise(r => setTimeout(r, 10));
+    await new Promise(r => setTimeout(r, 12));
   }
 
   async function connectAndPrint() {
@@ -82,24 +91,37 @@
     if (!code) { st.textContent = '❌ No IMEI / S/N in URL.'; return; }
     try {
       if (!bleChar) {
-        st.textContent = '⏳ Select your NIIMBOT B1 Pro...';
+        st.textContent = '⏳ Searching Bluetooth (Pick your B1 Pro)...';
         const dev = await navigator.bluetooth.requestDevice({
-          filters: [{ namePrefix: 'B1' }, { namePrefix: 'NIIMBOT' }],
-          optionalServices: ['e7810a71-73ae-499d-8c15-faa9aef0c3f2']
+          acceptAllDevices: true,
+          optionalServices: KNOWN_SERVICES
         });
+        st.textContent = '⏳ Connecting to ' + (dev.name || 'Printer') + '...';
         const srv = await dev.gatt.connect();
-        const svc = await srv.getPrimaryService('e7810a71-73ae-499d-8c15-faa9aef0c3f2');
-        bleChar = await svc.getCharacteristic('bef8d6c9-9c21-4c9e-b632-bd58c1009f9f');
+        const services = await srv.getPrimaryServices();
+
+        for (const svc of services) {
+          const chars = await svc.getCharacteristics();
+          for (const ch of chars) {
+            if (ch.properties.write || ch.properties.writeWithoutResponse) {
+              bleChar = ch;
+              break;
+            }
+          }
+          if (bleChar) break;
+        }
+        if (!bleChar) throw new Error('No writable BLE characteristic found on this device.');
       }
+
       st.textContent = '🖨️ Printing 50×30mm label...';
       const W = canvas.width, H = canvas.height;
       const imgData = canvas.getContext('2d').getImageData(0, 0, W, H).data;
       const bytesPerRow = Math.ceil(W / 8);
 
-      await send(0x21, [0x03]); // Density
-      await send(0x23, [0x01]); // Gap label
-      await send(0x01, [0x01]); // Start print
-      await send(0x03, [0x01]); // Start page
+      await send(0x21, [0x03]);
+      await send(0x23, [0x01]);
+      await send(0x01, [0x01]);
+      await send(0x03, [0x01]);
       await send(0x13, [(H >> 8) & 0xFF, H & 0xFF, (W >> 8) & 0xFF, W & 0xFF]);
 
       for (let y = 0; y < H; y++) {
@@ -119,10 +141,11 @@
           await send(0x85, pData);
         }
       }
-      await send(0xE3, [0x01]); // End page
-      await send(0xF3, [0x01]); // End print
+      await send(0xE3, [0x01]);
+      await send(0xF3, [0x01]);
       st.textContent = '✅ Printed!';
     } catch (e) {
+      bleChar = null;
       st.textContent = '❌ ' + e.message;
     }
   }
