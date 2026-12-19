@@ -30,7 +30,7 @@
   <h2 style="margin:0 0 6px; color:#38bdf8; font-size:18px;">🏷️ NIIMBOT B1 Pro (50×30mm)</h2>
   <div id="connPill" class="pill">⚪ Not Connected</div>
 
-  <a id="openChromeBtn" class="btn-link btn-chrome" href="#">🌐 Open in Google Chrome (Required for BLE)</a>
+  <button id="copyLinkBtn" class="btn-chrome" type="button">📋 Copy Link to Paste in Chrome</button>
 
   <canvas id="preview" width="590" height="354"></canvas>
 
@@ -87,7 +87,7 @@
   const connectBtn = document.getElementById('connectBtn');
   const printBtn = document.getElementById('printBtn');
   const disconnectBtn = document.getElementById('disconnectBtn');
-  const openChromeBtn = document.getElementById('openChromeBtn');
+  const copyLinkBtn = document.getElementById('copyLinkBtn');
 
   inTitle.value = p.get('title') || '';
   inSub.value = p.get('sub') || '';
@@ -147,14 +147,18 @@
   [inTitle, inSub, inCode, inDpi].forEach(el => el.addEventListener('input', drawLabel));
   drawLabel();
 
-  // Check Web Bluetooth immediately on load
   if (!navigator.bluetooth) {
     connPill.textContent = '❌ Browser Blocks Bluetooth';
     connPill.className = 'pill err';
-    st.textContent = '❌ This browser (e.g. Samsung Internet) does NOT support Bluetooth. Tap the yellow button above to open in Google Chrome!';
-    const targetPath = location.host + location.pathname + location.search;
-    openChromeBtn.href = 'intent://' + targetPath + '#Intent;scheme=https;package=com.android.chrome;end';
-    openChromeBtn.style.display = 'block';
+    st.textContent = '❌ Open this page in Google Chrome for Bluetooth printing.';
+    copyLinkBtn.style.display = 'block';
+    copyLinkBtn.addEventListener('click', () => {
+      navigator.clipboard.writeText(location.href).then(() => {
+        copyLinkBtn.textContent = '✅ Copied! Paste in Chrome';
+      }).catch(() => {
+        prompt('Copy this link and paste in Chrome:', location.href);
+      });
+    });
   } else {
     st.textContent = '✅ Bluetooth Ready — tap "Search & Select BLE Printer"';
   }
@@ -190,7 +194,7 @@
 
   async function ensureConnected() {
     if (!navigator.bluetooth) {
-      throw new Error('This browser does not support Web Bluetooth. Tap "Open in Google Chrome" above!');
+      throw new Error('This browser does not support Web Bluetooth. Open in Google Chrome!');
     }
     await loadNiimLib();
     if (client.isConnected()) return;
@@ -240,7 +244,12 @@
       const taskName = client.getPrintTaskType() || 'B1';
       const density = parseInt(inDensity.value, 10) || 3;
 
-      const printTask = client.abstraction.newPrintTask(taskName, {
+      const proto = client.protocol || client.abstraction;
+      if (!proto || typeof proto.newPrintTask !== 'function') {
+        throw new Error('Printer protocol not ready — try disconnecting and reconnecting.');
+      }
+
+      const printTask = proto.newPrintTask(taskName, {
         totalPages: 1,
         density: density,
         labelType: 1,
