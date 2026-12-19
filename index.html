@@ -8,7 +8,7 @@
     * { box-sizing: border-box; }
     body { font-family: Arial, "PingFang SC", sans-serif; background: #0f172a; color: #f8fafc; text-align: center; padding: 14px; margin: 0; }
     .box { max-width: 440px; margin: 0 auto; background: #1e293b; border: 1px solid #334155; border-radius: 14px; padding: 14px; }
-    canvas { width: 100%; max-width: 360px; background: #fff; border-radius: 8px; margin: 10px 0; border: 2px solid #38bdf8; }
+    canvas { width: 100%; max-width: 360px; background: #fff; border-radius: 8px; margin: 10px 0; border: 2px solid #38bdf8; image-rendering: pixelated; }
     .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; text-align: left; }
     label { display: block; font-size: 10px; font-weight: 700; color: #94a3b8; text-transform: uppercase; margin-bottom: 3px; }
     input, select { width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: #fff; font-size: 13px; margin-bottom: 8px; }
@@ -59,7 +59,7 @@
     <div>
       <label>Print Darkness</label>
       <select id="inDensity">
-        <option value="2">2 (Light)</option>
+        <option value="2">2 (Crisp / Anti-Smudge)</option>
         <option value="3" selected>3 (Normal)</option>
         <option value="4">4 (Dark)</option>
         <option value="5">5 (Max)</option>
@@ -105,12 +105,13 @@
     const code = inCode.value.trim();
 
     const ctx = canvas.getContext('2d');
+    ctx.imageSmoothingEnabled = false;
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, W, H);
     ctx.fillStyle = '#000000';
     ctx.textAlign = 'center';
 
-    // 1. Model Title (bigger, centered)
+    // 1. Model Title
     let size = is300 ? 44 : 30;
     const minSize = is300 ? 24 : 16;
     ctx.font = `bold ${size}px Arial, "PingFang SC", sans-serif`;
@@ -118,34 +119,55 @@
       size -= 2;
       ctx.font = `bold ${size}px Arial, "PingFang SC", sans-serif`;
     }
-    ctx.fillText(title || 'Cyan Mobile', W / 2, sub ? (is300 ? 68 : 46) : (is300 ? 86 : 58));
+    ctx.fillText(title || 'Cyan Mobile', Math.floor(W / 2), sub ? (is300 ? 64 : 44) : (is300 ? 84 : 56));
 
-    // 2. Storage / Batt (bigger)
+    // 2. Storage / Batt
     if (sub) {
       ctx.font = `bold ${is300 ? 32 : 22}px Arial, sans-serif`;
-      ctx.fillText(sub, W / 2, is300 ? 114 : 78);
+      ctx.fillText(sub, Math.floor(W / 2), is300 ? 110 : 74);
     }
 
-    // 3. Barcode + Bold IMEI (fills width & vertically balanced)
+    // 3. Razor-Sharp 1D Barcode (strictly integer bar width, 1:1 pixel copy — zero smudge)
     if (code && typeof JsBarcode !== 'undefined') {
+      const maxW = W - (is300 ? 24 : 16);
+      const barH = sub ? (is300 ? 130 : 88) : (is300 ? 152 : 104);
       const bc = document.createElement('canvas');
-      JsBarcode(bc, code, {
-        format: 'CODE128',
-        width: is300 ? (code.length > 16 ? 2.6 : 3.2) : (code.length > 16 ? 1.7 : 2.2),
-        height: sub ? (is300 ? 132 : 90) : (is300 ? 156 : 106),
-        displayValue: true,
-        font: 'Arial',
-        fontOptions: 'bold',
-        fontSize: is300 ? 30 : 20,
-        textMargin: is300 ? 8 : 5,
-        margin: 0,
-        background: '#ffffff',
-        lineColor: '#000000'
-      });
-      const pad = is300 ? 24 : 16;
-      const drawW = Math.min(W - pad, bc.width);
-      const topY = sub ? (is300 ? 138 : 94) : (is300 ? 120 : 82);
-      ctx.drawImage(bc, (W - drawW) / 2, topY, drawW, bc.height);
+
+      // Pick largest whole-number bar width (3 -> 2 -> 1) that fits without scaling
+      let barWidth = is300 ? 3 : 2;
+      while (barWidth > 1) {
+        JsBarcode(bc, code, {
+          format: 'CODE128',
+          width: barWidth,
+          height: barH,
+          displayValue: false,
+          margin: 0,
+          background: '#ffffff',
+          lineColor: '#000000'
+        });
+        if (bc.width <= maxW) break;
+        barWidth--;
+      }
+      if (barWidth === 1) {
+        JsBarcode(bc, code, {
+          format: 'CODE128',
+          width: 1,
+          height: barH,
+          displayValue: false,
+          margin: 0,
+          background: '#ffffff',
+          lineColor: '#000000'
+        });
+      }
+
+      const topY = sub ? (is300 ? 134 : 90) : (is300 ? 116 : 78);
+      const drawX = Math.floor((W - bc.width) / 2);
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(bc, drawX, topY); // 1:1 exact pixels, no scaling!
+
+      // Draw crisp IMEI / Serial number underneath
+      ctx.font = `bold ${is300 ? 30 : 20}px Arial, monospace`;
+      ctx.fillText(code, Math.floor(W / 2), topY + barH + (is300 ? 36 : 24));
     }
   }
 
@@ -245,10 +267,7 @@
       drawLabel();
 
       st.textContent = '🖨️ Encoding & sending to B1 Pro...';
-      const pageColor = (niimLib.PageColorType && niimLib.PageColorType.SingleColor !== undefined)
-        ? niimLib.PageColorType.SingleColor
-        : 0;
-      const encoded = niimLib.ImageEncoder.encodeCanvas(canvas, pageColor, 'top');
+      const encoded = niimLib.ImageEncoder.encodeCanvas(canvas, 'top');
       const taskName = client.getPrintTaskType() || 'B1';
       const density = parseInt(inDensity.value, 10) || 3;
 
@@ -261,7 +280,6 @@
         totalPages: 1,
         density: density,
         labelType: 1,
-        pageColor: pageColor,
         statusPollIntervalMs: 100,
         statusTimeoutMs: 10000
       });
