@@ -59,8 +59,9 @@
     <div>
       <label>Print Darkness</label>
       <select id="inDensity">
-        <option value="2">2 (Crisp / Anti-Smudge)</option>
-        <option value="3" selected>3 (Normal)</option>
+        <option value="1">1 (Lightest / Zero Bleed)</option>
+        <option value="2" selected>2 (Crisp / Anti-Smudge)</option>
+        <option value="3">3 (Normal)</option>
         <option value="4">4 (Dark)</option>
         <option value="5">5 (Max)</option>
       </select>
@@ -92,6 +93,38 @@
   inTitle.value = p.get('title') || '';
   inSub.value = p.get('sub') || '';
   inCode.value = p.get('code') || '';
+
+  // Thermal Bar-Width Reduction: shaves 1px off the right edge of every black bar
+  // so thermal heat bleed expands it back to exact width with crisp white gaps.
+  function applyBarWidthReduction(bcCanvas) {
+    const bctx = bcCanvas.getContext('2d', { willReadFrequently: true });
+    const w = bcCanvas.width, h = bcCanvas.height;
+    const img = bctx.getImageData(0, 0, w, h);
+    const d = img.data;
+
+    // Sample the middle row to detect exact bar edges
+    const midY = Math.floor(h / 2);
+    const isBlack = new Uint8Array(w);
+    for (let x = 0; x < w; x++) {
+      isBlack[x] = d[(midY * w + x) * 4] < 128 ? 1 : 0;
+    }
+
+    const shaveCols = [];
+    for (let x = 1; x < w - 1; x++) {
+      if (isBlack[x] && isBlack[x - 1] && !isBlack[x + 1]) {
+        shaveCols.push(x);
+      }
+    }
+
+    for (let y = 0; y < h; y++) {
+      const rowOffset = y * w;
+      for (let i = 0; i < shaveCols.length; i++) {
+        const idx = (rowOffset + shaveCols[i]) * 4;
+        d[idx] = 255; d[idx + 1] = 255; d[idx + 2] = 255; d[idx + 3] = 255;
+      }
+    }
+    bctx.putImageData(img, 0, 0);
+  }
 
   function drawLabel() {
     const is300 = (inDpi.value === '300');
@@ -127,14 +160,14 @@
       ctx.fillText(sub, Math.floor(W / 2), is300 ? 110 : 74);
     }
 
-    // 3. Razor-Sharp 1D Barcode (strictly integer bar width, 1:1 pixel copy — zero smudge)
+    // 3. Anti-Smudge 1D Barcode (wider integer bar width + 1px thermal bar-width reduction)
     if (code && typeof JsBarcode !== 'undefined') {
-      const maxW = W - (is300 ? 24 : 16);
+      const maxW = W - (is300 ? 16 : 12);
       const barH = sub ? (is300 ? 130 : 88) : (is300 ? 152 : 104);
       const bc = document.createElement('canvas');
 
-      // Pick largest whole-number bar width (3 -> 2 -> 1) that fits without scaling
-      let barWidth = is300 ? 3 : 2;
+      // Pick widest whole-number bar width (4 -> 3 -> 2 -> 1) that fits cleanly
+      let barWidth = is300 ? 4 : 3;
       while (barWidth > 1) {
         JsBarcode(bc, code, {
           format: 'CODE128',
@@ -160,10 +193,15 @@
         });
       }
 
+      // Apply 1px anti-smudge bar-width reduction when bars are >= 2px wide
+      if (barWidth >= 2) {
+        applyBarWidthReduction(bc);
+      }
+
       const topY = sub ? (is300 ? 134 : 90) : (is300 ? 116 : 78);
       const drawX = Math.floor((W - bc.width) / 2);
       ctx.imageSmoothingEnabled = false;
-      ctx.drawImage(bc, drawX, topY); // 1:1 exact pixels, no scaling!
+      ctx.drawImage(bc, drawX, topY);
 
       // Draw crisp IMEI / Serial number underneath
       ctx.font = `bold ${is300 ? 30 : 20}px Arial, monospace`;
@@ -269,7 +307,7 @@
       st.textContent = '🖨️ Encoding & sending to B1 Pro...';
       const encoded = niimLib.ImageEncoder.encodeCanvas(canvas, 'top');
       const taskName = client.getPrintTaskType() || 'B1';
-      const density = parseInt(inDensity.value, 10) || 3;
+      const density = parseInt(inDensity.value, 10) || 2;
 
       const proto = client.protocol || client.abstraction;
       if (!proto || typeof proto.newPrintTask !== 'function') {
