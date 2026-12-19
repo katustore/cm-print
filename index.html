@@ -12,7 +12,7 @@
     .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; text-align: left; }
     label { display: block; font-size: 10px; font-weight: 700; color: #94a3b8; text-transform: uppercase; margin-bottom: 3px; }
     input, select { width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: #fff; font-size: 13px; margin-bottom: 8px; }
-    button, .btn-link { width: 100%; padding: 13px; border: none; border-radius: 10px; font-size: 15px; font-weight: 800; cursor: pointer; margin-bottom: 8px; display: block; text-decoration: none; }
+    button { width: 100%; padding: 13px; border: none; border-radius: 10px; font-size: 15px; font-weight: 800; cursor: pointer; margin-bottom: 8px; display: block; }
     button:disabled { background: #475569 !important; cursor: not-allowed; opacity: 0.7; }
     .btn-chrome { background: #f59e0b; color: #111827; display: none; }
     .btn-ble { background: #0284c7; color: #fff; }
@@ -32,7 +32,7 @@
 
   <button id="copyLinkBtn" class="btn-chrome" type="button">📋 Copy Link to Paste in Chrome</button>
 
-  <canvas id="preview" width="590" height="354"></canvas>
+  <canvas id="preview" width="560" height="336"></canvas>
 
   <div style="text-align:left;">
     <label>Model Title</label>
@@ -52,8 +52,8 @@
     <div>
       <label>Resolution</label>
       <select id="inDpi">
-        <option value="300" selected>300 DPI (B1 Pro — 590×354)</option>
-        <option value="203">203 DPI (B1 — 400×240)</option>
+        <option value="300" selected>300 DPI (B1 Pro — 560×336)</option>
+        <option value="203">203 DPI (B1 — 384×240)</option>
       </select>
     </div>
     <div>
@@ -95,8 +95,8 @@
 
   function drawLabel() {
     const is300 = (inDpi.value === '300');
-    const W = is300 ? 590 : 400;
-    const H = is300 ? 354 : 240;
+    const W = is300 ? 560 : 384; // Fits B1 Pro 567px (300 DPI) & B1 384px (203 DPI) printhead
+    const H = is300 ? 336 : 240;
     canvas.width = W;
     canvas.height = H;
 
@@ -110,37 +110,37 @@
     ctx.fillStyle = '#000000';
     ctx.textAlign = 'center';
 
-    let size = is300 ? 40 : 28;
+    let size = is300 ? 38 : 26;
     const minSize = is300 ? 22 : 16;
     ctx.font = `bold ${size}px Arial, "PingFang SC", sans-serif`;
-    while (ctx.measureText(title).width > W - (is300 ? 36 : 24) && size > minSize) {
+    while (ctx.measureText(title).width > W - (is300 ? 32 : 20) && size > minSize) {
       size -= 2;
       ctx.font = `bold ${size}px Arial, "PingFang SC", sans-serif`;
     }
-    ctx.fillText(title || 'Cyan Mobile', W / 2, sub ? (is300 ? 64 : 44) : (is300 ? 80 : 56));
+    ctx.fillText(title || 'Cyan Mobile', W / 2, sub ? (is300 ? 58 : 42) : (is300 ? 74 : 54));
 
     if (sub) {
-      ctx.font = `bold ${is300 ? 30 : 20}px Arial, sans-serif`;
-      ctx.fillText(sub, W / 2, is300 ? 110 : 76);
+      ctx.font = `bold ${is300 ? 28 : 20}px Arial, sans-serif`;
+      ctx.fillText(sub, W / 2, is300 ? 102 : 74);
     }
 
     if (code && typeof JsBarcode !== 'undefined') {
       const bc = document.createElement('canvas');
       JsBarcode(bc, code, {
         format: 'CODE128',
-        width: is300 ? (code.length > 16 ? 2.2 : 2.8) : (code.length > 16 ? 1.5 : 2.0),
-        height: sub ? (is300 ? 120 : 82) : (is300 ? 140 : 96),
+        width: is300 ? (code.length > 16 ? 2.1 : 2.6) : (code.length > 16 ? 1.4 : 1.9),
+        height: sub ? (is300 ? 115 : 80) : (is300 ? 135 : 94),
         displayValue: true,
         font: 'Arial',
-        fontSize: is300 ? 26 : 18,
-        textMargin: is300 ? 8 : 5,
+        fontSize: is300 ? 24 : 17,
+        textMargin: is300 ? 7 : 5,
         margin: 0,
         background: '#ffffff',
         lineColor: '#000000'
       });
-      const pad = is300 ? 36 : 24;
+      const pad = is300 ? 32 : 20;
       const drawW = Math.min(W - pad, bc.width);
-      ctx.drawImage(bc, (W - drawW) / 2, sub ? (is300 ? 136 : 92) : (is300 ? 122 : 84), drawW, bc.height);
+      ctx.drawImage(bc, (W - drawW) / 2, sub ? (is300 ? 126 : 88) : (is300 ? 114 : 80), drawW, bc.height);
     }
   }
 
@@ -240,7 +240,10 @@
       drawLabel();
 
       st.textContent = '🖨️ Encoding & sending to B1 Pro...';
-      const encoded = niimLib.ImageEncoder.encodeCanvas(canvas, 'top');
+      const pageColor = (niimLib.PageColorType && niimLib.PageColorType.SingleColor !== undefined)
+        ? niimLib.PageColorType.SingleColor
+        : 0;
+      const encoded = niimLib.ImageEncoder.encodeCanvas(canvas, pageColor, 'top');
       const taskName = client.getPrintTaskType() || 'B1';
       const density = parseInt(inDensity.value, 10) || 3;
 
@@ -253,13 +256,18 @@
         totalPages: 1,
         density: density,
         labelType: 1,
+        pageColor: pageColor,
         statusPollIntervalMs: 100,
         statusTimeoutMs: 10000
       });
 
       await printTask.printInit();
       await printTask.printPage(encoded, 1);
-      await printTask.waitForFinished();
+      if (typeof printTask.waitForFinished === 'function') {
+        await printTask.waitForFinished();
+      } else if (typeof printTask.waitForPageFinished === 'function') {
+        await printTask.waitForPageFinished();
+      }
       await printTask.printEnd();
 
       st.textContent = '✅ Printed successfully! (Task: ' + taskName + ')';
